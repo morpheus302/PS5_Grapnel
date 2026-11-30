@@ -240,19 +240,43 @@ HLE(_ZN2nn2oe22PopNotificationMessageEv) { for (;;) hos_sleep_ns(1000000000LL); 
 
 /* ---- nn::account: one user ------------------------------------------------------------------------------------ */
 static const uint64_t user_uid[2] = {0x0000000000000001ULL, 0x5a3c9e1f0b7d2468ULL};
+/* (grapnel) The save profiles: the launch screen's PLAY button chooses one, 1 to HOS_PROFILES (save_profile= in the options
+   file; gpu/vk/launcher_logic.h kProfiles and kProfileKey say the same). Each is a user of its own to the game, so a save folder
+   of its own (host/nn_fs.c: save/<uid>): the uid's low word is the profile's number, so profile 1 is user_uid as it always was
+   and the saves from before the profiles are its own. Read once, at the game's first account call: the launch screen has saved
+   the choice by then, and the title is started again (Back to the Grapnel screen) for another. Without a line: profile 1, as
+   on the PC, whose launch screen does not show */
+#define HOS_PROFILES 4
+static uint64_t active_uid_words[2];
+static int active_uid_ready;   /* (written once, after the words: __atomic, as two of the game's threads may ask at once) */
+static const uint64_t *active_uid(void) {
+    if (!__atomic_load_n(&active_uid_ready, __ATOMIC_ACQUIRE)) {
+        int p = ini_option("save_profile", 1);
+        if (p < 1 || p > HOS_PROFILES) {
+            hos_log("account: save_profile=%d in the options file is not 1 to %d: profile 1", p, HOS_PROFILES);
+            p = 1;
+        }
+        active_uid_words[0] = user_uid[0] - 1 + (uint64_t)p;
+        active_uid_words[1] = user_uid[1];
+        if (!__atomic_exchange_n(&active_uid_ready, 1, __ATOMIC_ACQ_REL))
+            hos_log("account: save profile %d (save/%016llx%016llx)", p, (unsigned long long)active_uid_words[1],
+                    (unsigned long long)active_uid_words[0]);
+    }
+    return active_uid_words;
+}
 HLE(_ZN2nn7account10InitializeEv) {}
 /* TryOpenPreselectedUser(UserHandle*) -> bool. A handle is three words; ours carries the uid. */
 HLE(_ZN2nn7account22TryOpenPreselectedUserEPNS0_10UserHandleE) {
-    G64(ARG(0)) = user_uid[0];
-    G64(ARG(0) + 8) = user_uid[1];
+    G64(ARG(0)) = active_uid()[0];
+    G64(ARG(0) + 8) = active_uid()[1];
     G64(ARG(0) + 16) = 1;
     RET(1);
 }
 HLE(_ZN2nn7account9CloseUserERKNS0_10UserHandleE) {}
 /* GetUserId(Uid*, UserHandle const&) -> Result */
 HLE(_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE) {
-    G64(ARG(0)) = user_uid[0];
-    G64(ARG(0) + 8) = user_uid[1];
+    G64(ARG(0)) = active_uid()[0];
+    G64(ARG(0) + 8) = active_uid()[1];
     RET(0);
 }
 /* GetNickname(Nickname*, Uid const&) -> Result: Nickname is char[33] */
@@ -262,7 +286,7 @@ HLE(_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE) {
     RET(0);
 }
 HLE(_ZN2nn7account16GetUserExistenceEPbRKNS0_3UidE) {
-    *(uint8_t *)GP(ARG(0)) = G64(ARG(1)) == user_uid[0] && G64(ARG(1) + 8) == user_uid[1];
+    *(uint8_t *)GP(ARG(0)) = G64(ARG(1)) == active_uid()[0] && G64(ARG(1) + 8) == active_uid()[1];
     RET(0);
 }
 
@@ -410,8 +434,8 @@ HLE(_ZN2nn5prepo12AsyncContextD1Ev) {}
 HLE(_ZN2nn7account12ListAllUsersEPiPNS0_3UidEi) {
     const int n = (int)ARG(2) > 0 ? 1 : 0;
     if (n && ARG(1)) {
-        G64(ARG(1)) = user_uid[0];
-        G64(ARG(1) + 8) = user_uid[1];
+        G64(ARG(1)) = active_uid()[0];
+        G64(ARG(1) + 8) = active_uid()[1];
     }
     if (ARG(0)) G32(ARG(0)) = (uint32_t)n;
     RET(0);

@@ -39,6 +39,7 @@ Input press(const char* which) {
     const std::string w = which;
     in.up = w == "up", in.down = w == "down", in.left = w == "left", in.right = w == "right", in.confirm = w == "confirm";
     in.back = w == "back", in.start = w == "start", in.l1 = w == "l1", in.r1 = w == "r1", in.triangle = w == "triangle";
+    in.square = w == "square";
     return in;
 }
 /// The printf conversions of a text, in order (not ' ': "100 % :" is a sign, as tests/test_menu_i18n.py reads them)
@@ -230,6 +231,125 @@ int main() {
     CHECK(step(st, press("confirm"), 5).kind == A_DRIVER_CHECK);   // (the driver asked only when the player asks)
     step(st, press("start"), 6);
     CHECK(st.outcome == PLAY);   // (Options: play now, from any page)
+    // ---- (grapnel) the save profiles: left and right on PLAY ----
+    CHECK(kProfiles == 4 && !strcmp(kProfileKey, "save_profile"));
+    CHECK(profile_valid(0) == 1 && profile_valid(-3) == 1 && profile_valid(5) == 1 && profile_valid(1) == 1 && profile_valid(4) == 4);
+    CHECK(next_profile(1, 1) == 2 && next_profile(4, 1) == 1 && next_profile(1, -1) == 4 && next_profile(3, -1) == 2);
+    CHECK(next_profile(0, 1) == 2 && next_profile(9, -1) == 4);   // (no line or a bad one: from profile 1)
+    for (int p = 1, i = 0; i < kProfiles; i++) {   // (each profile once, then round to 1)
+        p = next_profile(p, 1);
+        CHECK(i < kProfiles - 1 ? p != 1 : p == 1);
+    }
+    begin(st, 0, V_OK);
+    CHECK(st.home == H_PLAY);
+    Action pa = step(st, press("right"), 1);
+    CHECK(pa.kind == A_PROFILE && pa.dir == 1 && st.page == HOME && st.outcome == NONE);
+    pa = step(st, press("left"), 2);
+    CHECK(pa.kind == A_PROFILE && pa.dir == -1 && st.outcome == NONE);
+    step(st, press("down"), 3);   // (SETTINGS: left and right do nothing there on the home page)
+    CHECK(step(st, press("right"), 4).kind == A_NONE && st.home == H_SETTINGS);
+    step(st, press("up"), 5);
+    CHECK(st.home == H_PLAY && step(st, press("confirm"), 6).kind == A_NONE && st.outcome == PLAY);
+    begin(st, 0, V_OK, true);   // (no game file: no profile to choose either)
+    st.home = H_PLAY;
+    CHECK(step(st, press("right"), 1).kind == A_NONE);
+    CHECK(kHomeHelp[H_PLAY] == T_HELP_PLAY_PROFILES && conversions(text(T_PROFILE, EN)) == "%d " &&
+          conversions(text(T_PROFILE, FR)) == "%d ");
+    // ---- (grapnel) the profiles' names: the file, its cleaning, the labels ----
+    {
+        char b[64];
+        char c[kNameMax + 1];
+        name_clean("  Phil  ", c);
+        CHECK(!strcmp(c, "Phil"));
+        name_clean("A  B", c);
+        CHECK(!strcmp(c, "A B"));
+        name_clean("Zelda\xC3\xA9<>=;!", c);
+        CHECK(!strcmp(c, "Zelda"));   // (off the set: left out, accents too)
+        name_clean("ABCDEFGHIJKLMNOP", c);
+        CHECK(!strcmp(c, "ABCDEFGHIJKL") && strlen(c) == (size_t)kNameMax);
+        name_clean(nullptr, c);
+        CHECK(!c[0]);
+        ProfileNames ns = names_parse("# a comment\n1=Phil\r\n2=  Sarah's \n3=\n9=No\n4=Old\n4=Guest\nx=y\n=z\n2");
+        CHECK(!strcmp(ns.name[0], "Phil") && !strcmp(ns.name[1], "Sarah's") && !ns.name[2][0] && !strcmp(ns.name[3], "Guest"));
+        CHECK(!strcmp(profile_label(ns, 1, EN, b, sizeof b), "Phil") && !strcmp(profile_label(ns, 3, EN, b, sizeof b), "Profile 3"));
+        CHECK(!strcmp(profile_label(ns, 3, FR, b, sizeof b), "Profil 3") && !strcmp(profile_label(ns, 0, EN, b, sizeof b), "Phil"));
+        char file[512];
+        CHECK(names_format(ns, file, sizeof file) > 0);
+        const ProfileNames again = names_parse(file);   // (written, then read: the same names)
+        for (int p = 0; p < kProfiles; p++) {
+            CHECK(!strcmp(again.name[p], ns.name[p]));
+        }
+        CHECK(strstr(file, "\n1=Phil\n2=Sarah's\n3=\n4=Guest\n"));
+        for (int r = 0; r < 4; r++)   // (every key types a character a name may hold)
+            for (int col = 0; col < kKeyCols; col++) {
+                CHECK(name_char(key_char(r, col, true)) && name_char(key_char(r, col, false)));
+            }
+        CHECK(key_char(0, 0, false) == 'a' && key_char(0, 0, true) == 'A' && key_char(2, 6, false) == '-' && key_char(4, 0, true) == 0);
+        for (int k = 0; k < K_N; k++) {
+            CHECK(key_action_at(kKeyFirst[k]) == k && key_action_at(kKeyLast[k]) == k);
+        }
+        CHECK(kKeyLast[K_N - 1] == kKeyCols - 1);
+    }
+    // ---- (grapnel) the Name page: square on PLAY, the keyboard, Done and Cancel ----
+    begin(st, 0, V_OK);
+    step(st, press("square"), 1);
+    CHECK(st.page == RENAME && st.outcome == NONE);
+    rename_begin(st, 2, "");
+    CHECK(st.rename.profile == 2 && !st.rename.name[0] && st.rename.upper && st.rename.row == 0 && st.rename.col == 0);
+    // P (row 1, col 5), then h, i, l: a capital first, then small letters by themselves
+    step(st, press("down"), 2);
+    for (int i = 0; i < 5; i++) step(st, press("right"), 3 + i);
+    step(st, press("confirm"), 9);
+    CHECK(!strcmp(st.rename.name, "P") && !st.rename.upper);
+    st.rename.row = 0, st.rename.col = 7, step(st, press("confirm"), 10);   // h
+    st.rename.col = 8, step(st, press("confirm"), 11);                      // i
+    st.rename.row = 1, st.rename.col = 1, step(st, press("confirm"), 12);   // l
+    CHECK(!strcmp(st.rename.name, "Phil"));
+    step(st, press("triangle"), 13), step(st, press("triangle"), 14);        // (a space, not two)
+    CHECK(!strcmp(st.rename.name, "Phil "));
+    step(st, press("square"), 15);
+    CHECK(!strcmp(st.rename.name, "Phil"));
+    step(st, press("start"), 16);   // (Options: Done, not play)
+    CHECK(st.outcome == NONE);
+    begin(st, 0, V_OK);
+    step(st, press("square"), 1), rename_begin(st, 1, "Ab");
+    CHECK(!st.rename.upper);
+    Action ra = step(st, press("start"), 2);
+    CHECK(ra.kind == A_RENAME && st.page == HOME && !strcmp(st.rename.name, "Ab") && st.rename.profile == 1 && st.outcome == NONE);
+    step(st, press("square"), 3), rename_begin(st, 1, "Ab");
+    step(st, press("square"), 4), step(st, press("square"), 5), step(st, press("square"), 6);   // (deleting past empty: nothing)
+    CHECK(!st.rename.name[0] && st.rename.upper);
+    CHECK(step(st, press("back"), 7).kind == A_NONE && st.page == HOME);   // (Cancel: nothing to save)
+    step(st, press("square"), 8), rename_begin(st, 4, "Old name");
+    for (int i = 0; i < 5; i++) step(st, press("down"), 9 + i);   // (round the rows: back at the top)
+    CHECK(st.rename.row == 0);
+    step(st, press("up"), 20);
+    CHECK(st.rename.row == kKeyRows - 1 && key_action_at(st.rename.col) == K_SHIFT);
+    step(st, press("left"), 21);
+    CHECK(key_action_at(st.rename.col) == K_DONE && st.rename.col == kKeyFirst[K_DONE]);
+    step(st, press("right"), 22);
+    CHECK(key_action_at(st.rename.col) == K_SHIFT);
+    step(st, press("right"), 23), step(st, press("right"), 24);
+    CHECK(key_action_at(st.rename.col) == K_DELETE);
+    step(st, press("confirm"), 25);
+    CHECK(!strcmp(st.rename.name, "Old nam"));
+    step(st, press("left"), 26), step(st, press("confirm"), 27);   // (Space)
+    CHECK(!strcmp(st.rename.name, "Old nam "));
+    step(st, press("right"), 28), step(st, press("right"), 29);
+    ra = step(st, press("confirm"), 30);   // (Done: the space at the end cut)
+    CHECK(ra.kind == A_RENAME && !strcmp(st.rename.name, "Old nam") && st.rename.profile == 4 && st.page == HOME);
+    begin(st, 0, V_OK);   // (twelve at most)
+    step(st, press("square"), 1), rename_begin(st, 1, "");
+    for (int i = 0; i < 20; i++) step(st, press("confirm"), 2 + i);
+    CHECK(strlen(st.rename.name) == (size_t)kNameMax && !strcmp(st.rename.name, "Aaaaaaaaaaaa"));
+    step(st, press("l1"), 30), step(st, press("confirm"), 31);
+    CHECK(strlen(st.rename.name) == (size_t)kNameMax);
+    begin(st, 0, V_OK);   // (square elsewhere on the home page, or without the game file: no Name page)
+    step(st, press("down"), 1), step(st, press("square"), 2);
+    CHECK(st.page == HOME);
+    begin(st, 0, V_OK, true), st.home = H_PLAY, step(st, press("square"), 1);
+    CHECK(st.page == HOME);
+    CHECK(conversions(text(T_RENAME_OF, EN)) == "%d " && conversions(text(T_RENAME_OF, FR)) == "%d ");
     // ---- the settings page ----
     begin(st, 0, V_OK);
     step(st, press("triangle"), 1);
@@ -333,6 +453,19 @@ def check_sources():
         raise SystemExit("host/nn_applet.c's guard and launcher_logic.h name the console menu's switch differently")
     if '"launcher"' not in menu or 'mine |= key == "launcher"' not in menu:
         raise SystemExit("vk_menu.cpp no longer reads and writes the launch screen's launcher= line")
+    # (grapnel) the save profile: one key and one count in the screen, the menu's file and the host
+    key = re.search(r'kProfileKey = "(\w+)"', logic).group(1)
+    count = int(re.search(r"constexpr int kProfiles = (\d+);", logic).group(1))
+    if ('mine |= key == "%s"' % key) not in menu or ('!strcmp(line, "%s")' % key) not in menu or \
+            ('"%s=%%d\\n"' % key) not in menu:
+        raise SystemExit("vk_menu.cpp no longer reads, keeps and writes the save profile's %s= line" % key)
+    if ('ini_option("%s", 1)' % key) not in applet:
+        raise SystemExit("host/nn_applet.c no longer reads the save profile from %s=" % key)
+    host_count = re.search(r"#define HOS_PROFILES (\d+)", applet)
+    if not host_count or int(host_count.group(1)) != count:
+        raise SystemExit("host/nn_applet.c HOS_PROFILES and launcher_logic.h kProfiles (%d) differ" % count)
+    if re.search(r"G64\(ARG\(\d\)(?: \+ 8)?\) = user_uid\[", applet) or "== user_uid[" in applet:
+        raise SystemExit("host/nn_applet.c hands the game user_uid itself: every account call gives active_uid(), the profile's")
     # (the menu's languages: en first, fr fifth, as kMenuLangEnglish and kMenuLangFrench say)
     langs = re.findall(r'^    \{"([\w-]+)", "[^"]*", \w+, \d+\},$', (ROOT / "gpu/vk/menu_i18n.h").read_text(encoding="utf-8"), re.M)
     en = int(re.search(r"kMenuLangEnglish = (\d+)", logic).group(1))

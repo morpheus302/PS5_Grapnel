@@ -161,6 +161,10 @@ int menu_setting_get(const char* key, MkwVkSetting* out);
 bool menu_run_override(const char* key, int value);
 int menu_launcher_mode();
 void menu_launcher_mode_set(int mode);
+// (grapnel) The save profile the launch screen's PLAY button chooses (save_profile= in the options file), as the file has it
+// (-1: no line); set and saved. vk_launcher.cpp keeps it to 1..launcher::kProfiles (profile_valid)
+int menu_save_profile();
+void menu_save_profile_set(int profile);
 std::string menu_version();
 void menu_ui_forgotten();
 int menu_heart_protection();

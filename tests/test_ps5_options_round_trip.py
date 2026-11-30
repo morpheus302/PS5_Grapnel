@@ -196,6 +196,7 @@ constexpr int kRows = sizeof rows / sizeof rows[0];
 int ultrawide_read = 1;
 std::string output_res_read;
 int launcher_mode = -1;
+int save_profile = -1;   // (grapnel: the launch screen's save_profile=)
 /* OUTPUTS_SYNC */
 std::string ini_path() { return ini_file; }
 /* HELPERS */
@@ -220,7 +221,7 @@ int rumble_step(int v) { return (std::min(std::max(v, 0), 150) + 12) / 25 * 25; 
 /// values (outputs_sync), as menu_init does after it
 void load() {
     opts = Options{};
-    output_res_read.clear(), launcher_mode = -1, ultrawide_read = 1;
+    output_res_read.clear(), launcher_mode = -1, save_profile = -1, ultrawide_read = 1;
     custom_output = {0, 0};
     bool has_options = false, has_output = false, has_memory_budget = false;
 /* LOAD */
@@ -333,12 +334,15 @@ int main(int argc, char** argv) {
     CHECK(std::memcmp(&opts, &loaded, sizeof opts) == 0);
     save();
     CHECK(slurp(ini_file) == saved);
-    // (the launch screen's changes: frame_rate_cap -1 (30), launcher=1; the rest as it was)
+    // (the launch screen's changes: frame_rate_cap -1 (30), launcher=1, grapnel's save profile 3; the rest as it was)
     opts.fps_cap = -1;
     launcher_mode = 1;
+    save_profile = 3;
     save();
     const std::string changed = slurp(ini_file);
     CHECK(changed.find("frame_rate_cap=-1\n") != std::string::npos && changed.find("launcher=1\n") != std::string::npos);
+    CHECK(changed.find("save_profile=3\n") != std::string::npos && changed.find("save_profile=") == changed.rfind("save_profile="));
+    CHECK(ini_option("save_profile", 1) == 3);   // (what host/nn_applet.c active_uid reads at the game's first account call)
     for (const std::string& l : lines_of(console))
         if (!l.empty() && l.compare(0, 16, "options_version=") && changed.find(l + "\n") == std::string::npos) {
             std::fprintf(stderr, "FAIL: after a change, the console's line %s is gone\n", l.c_str());
@@ -347,7 +351,10 @@ int main(int argc, char** argv) {
     CHECK(ini_option("frame_rate_cap", 0) == -1);
     host_side::binds_state() = 0;
     load();
-    CHECK(opts.fps_cap == -1 && launcher_mode == 1);
+    CHECK(opts.fps_cap == -1 && launcher_mode == 1 && save_profile == 3);
+    save();   // (saved again: one save_profile= line, not two)
+    CHECK(slurp(ini_file) == changed);
+    save_profile = -1;
     opts.fps_cap = 0;
     CHECK(std::memcmp(&opts, &loaded, sizeof opts) == 0);
     // ---- (lot 74) the console's menu: its values put back over a file the PC's menu changed, the file written again ----

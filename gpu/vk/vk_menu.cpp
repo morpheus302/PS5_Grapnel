@@ -1974,6 +1974,9 @@ int ultrawide_read = 1;   // (ultrawide= as read: saved again while HOS_OUTPUT_R
 std::string output_res_read;
 // (ps5, lot 69) The launch screen's mode, launcher= (vk_launcher.cpp: 0 always, 1 only when needed); -1: no line, none written
 int launcher_mode = -1;
+// (grapnel) The save profile the launch screen chose, save_profile= (launcher_logic.h kProfiles; host/nn_applet.c reads it at the
+// game's first account call); -1: no line, none written (profile 1)
+int save_profile = -1;
 /// (longshot) The Aspect ratio and Output resolution rows' ends from the screen's sizes and the player's own (known once the
 /// options and HOS_OUTPUT_RES are read), and the Aspect ratio of the size chosen: a size of a shape of its own is that shape,
 /// a 16:9 one is the monitor's shape or 16:9, as ultrawide= says (menu_init, before restart_init: what the run starts with)
@@ -2448,6 +2451,7 @@ void save() {
             mine |= key == "vram_budget";
             mine |= key == "gpu_device_id";   // (the GPU device row's card: written below)
             mine |= key == "launcher";   // (lot 69: the launch screen's mode, written below)
+            mine |= key == "save_profile";   // (grapnel: the save profile, launcher_logic.h kProfileKey, written below)
             for (const Row& r : rows)
                 if (!mine && r.value && key == ini_key(r)) mine = true;
             if (!mine) others += line, others += others.back() == '\n' ? "" : "\n";
@@ -2502,6 +2506,7 @@ void save() {
         // screen narrower than 16:9, see menu_init and host/hos_wide_size.h)
         fprintf(f, "options_version=6\n");
         if (launcher_mode >= 0) fprintf(f, "launcher=%d\n", launcher_mode);   // (lot 69: the launch screen's mode, once chosen)
+        if (save_profile >= 1) fprintf(f, "save_profile=%d\n", save_profile);   // (grapnel: the save profile, once chosen)
         fputs(others.c_str(), f);
         if (!can_bind()) fputs(kept.c_str(), f);
         for (int i = 0; i < HOS_KEY_N && can_bind(); i++) {   // (the stick's and camera's rows, HOS_KEY_MOVE_*/CAM_*, have no pad_ line; the ocarina note rows do)
@@ -5339,6 +5344,8 @@ void menu_init() {
             }
             if (!strcmp(line, "output_res")) output_res_read.assign(eq + 1, strcspn(eq + 1, "\r\n"));   // (lot 69)
             if (!strcmp(line, "launcher")) launcher_mode = std::clamp(atoi(eq + 1), 0, 1);   // (lot 69: the launch screen)
+            // (grapnel: the save profile as the file has it; menu_save_profile and the host take one off 1..4 as profile 1)
+            if (!strcmp(line, "save_profile")) save_profile = atoi(eq + 1);
             if (!strncmp(line, "toggle_", 7))
                 for (int i = 0; i < HOS_SW_N; i++)
                     if (i != HOS_SW_PLUS && i != HOS_SW_MINUS && !strcmp(line + 7, bind_names[i])) {
@@ -5960,6 +5967,14 @@ int menu_launcher_mode() { return launcher_mode < 0 ? 0 : launcher_mode; }
 void menu_launcher_mode_set(int mode) {
     std::lock_guard lk(menu_mu);
     launcher_mode = std::clamp(mode, 0, 1);
+    save();
+}
+/// (grapnel) The save profile (save_profile=) as the file has it, -1 with no line; set and saved. The launch screen keeps it to
+/// 1..kProfiles (launcher_logic.h profile_valid: this file includes that header on the console only)
+int menu_save_profile() { return save_profile; }
+void menu_save_profile_set(int profile) {
+    std::lock_guard lk(menu_mu);
+    save_profile = profile;
     save();
 }
 /// (lot 69) The version as the start-up screen says it ("v3.0.0-rc.5 ...")

@@ -185,6 +185,16 @@ and **Quit**. The settings, saved at each change, are in five tabs:
 - **Launch:** show the screen **always**, or **when needed** (then hold **R1** while the title starts to see it; it also
   shows when the shader check finds a problem).
 
+**Save profiles.** **Play** shows a profile, 1 to 4: left and right change it before you start. Each profile has its
+own saves, with the game's own slots inside, so two people can keep their adventures apart on one console. **Square** on
+**Play** names the profile shown: a keyboard of letters, digits and `- . ' _`, up to 12 characters (square deletes, triangle
+adds a space, L1 or R1 changes the case, Options saves, back cancels). The names are in `/data/grapnel/hookshot_profiles.txt`,
+one `N=name` line a profile, which you can also edit in a file manager; a name changes nothing of the saves. The saves from
+before the profiles are profile 1's: nothing to move. The choice is kept for the next start; to switch in the middle of a
+session, use **Back to the Grapnel screen** in the in-game menu. With the launch screen set to **when needed**, the game
+starts with the last profile you chose (hold **R1** at the start to choose another). On the console, profile 1's saves are
+in `/data/grapnel/user/save/5a3c9e1f0b7d24680000000000000001/`, profile 2's in the folder ending `...0002`, and so on.
+
 **The shaders.** The builder prepared them on your PC: at the first start the **Shaders** page says **Ready** (the driver's
 cache in the title folder and the preparation's file beside the game, `hookshot_prepare_progress.txt`), and the console
 prepares nothing. On a PC whose processor has no AVX2, the builder did not: it put the census `hookshot_shaders.bin` (made
@@ -465,6 +475,18 @@ signalé comme tel sur l'écran de lancement. Deux options :
 - **Une image de fond** pour l'écran de lancement : `python3 -I scripts/ps5/menu_fond.py <image.png>
   /data/grapnel/hookshot_menu_fond.rgba [--panel X0,Y0,X1,Y1]` (faite sur le PC, puis copiée). Une image faite par
   quelqu'un d'autre est pour votre console seulement : ne la publiez pas.
+
+**Profils de sauvegarde.** **Jouer** affiche un profil, de 1 à 4 : gauche et droite le changent avant de lancer. Chaque
+profil a ses propres sauvegardes, avec les emplacements du jeu dedans : deux personnes gardent ainsi leurs aventures à part
+sur une même console. **Carré** sur **Jouer** nomme le profil affiché : un clavier de lettres, de chiffres et `- . ' _`,
+jusqu'à 12 caractères (carré efface, triangle ajoute une espace, L1 ou R1 change la casse, Options enregistre, retour annule).
+Les noms sont dans `/data/grapnel/hookshot_profiles.txt`, une ligne `N=nom` par profil, modifiable aussi dans un gestionnaire
+de fichiers ; un nom ne change rien aux sauvegardes. Les sauvegardes d'avant les profils sont celles du profil 1 : rien à déplacer. Le choix est gardé pour
+le démarrage suivant ; pour changer en cours de session, passez par **Revenir à l'écran Grapnel** dans le menu en jeu. Avec
+l'écran réglé sur **si nécessaire**, le jeu démarre avec le dernier profil choisi (tenez **R1** au démarrage pour en choisir
+un autre). Sur la console, les sauvegardes du profil 1 sont dans
+`/data/grapnel/user/save/5a3c9e1f0b7d24680000000000000001/`, celles du profil 2 dans le dossier finissant par `...0002`, et
+ainsi de suite.
 
 ### Le menu en jeu
 

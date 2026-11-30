@@ -58,6 +58,11 @@ enum Text : int {
     T_PREP_LOW_MEMORY, T_PREP_STALL, T_PREP_NOTHING, T_PREP_RESTARTING, T_PREP_CANNOT_START,
     // (lot 88) no game file (host/hos_main.c hos_ps5_game_missing: HOOKSHOT_PS5_NUP's file and game.nup both missing)
     T_NO_GAME,
+    // (grapnel) the save profiles, on the PLAY button (kProfiles)
+    T_PROFILE, T_HELP_PLAY_PROFILES,
+    // (grapnel) naming a profile: its page, its keyboard's keys and its prompts
+    T_RENAME, T_RENAME_OF, T_RENAME_HELP, T_KB_SHIFT, T_KB_SPACE, T_KB_DELETE, T_KB_DONE, T_PROMPT_RENAME, T_PROMPT_TYPE,
+    T_PROMPT_DONE, T_PROMPT_CANCEL, T_PROMPT_SHIFT,
     T_COUNT
 };
 struct TextEntry {
@@ -323,6 +328,29 @@ inline constexpr TextEntry kTexts[] = {
                 "HOOKSHOT_PS5_NUP in hookshot_env.txt names it, then start again. QUIT closes.",
      "Le fichier du jeu est illisible (%s). Le jeu ne peut pas démarrer : vérifiez que son disque est branché et que "
      "HOOKSHOT_PS5_NUP, dans hookshot_env.txt, le désigne, puis relancez. QUITTER ferme le jeu."},
+    // (grapnel) the save profiles: each its own set of saves, chosen on PLAY with left and right
+    {T_PROFILE, "Profile %d", "Profil %d"},
+    {T_HELP_PLAY_PROFILES,
+     "Starts the game at its title screen. Left and right choose the profile, square names it: each has its own saves, and "
+     "the game starts with the one shown.",
+     "Lance le jeu à son écran titre. Gauche et droite choisissent le profil, carré le nomme : chacun a ses propres "
+     "sauvegardes, et le jeu démarre avec celui affiché."},
+    // (grapnel) naming a profile
+    {T_RENAME, "NAME", "NOM"},
+    {T_RENAME_OF, "Profile %d", "Profil %d"},
+    {T_RENAME_HELP, "Up to 12 characters. Square deletes, triangle adds a space, L1 or R1 changes the case. An empty name "
+                    "shows the profile's number again. The saves stay as they are.",
+     "Jusqu'à 12 caractères. Carré efface, triangle ajoute une espace, L1 ou R1 change la casse. Un nom vide remontre le "
+     "numéro du profil. Les sauvegardes restent telles quelles."},
+    {T_KB_SHIFT, "Shift", "Maj"},
+    {T_KB_SPACE, "Space", "Espace"},
+    {T_KB_DELETE, "Delete", "Effacer"},
+    {T_KB_DONE, "Done", "Fini"},
+    {T_PROMPT_RENAME, "Name", "Nommer"},
+    {T_PROMPT_TYPE, "Type", "Écrire"},
+    {T_PROMPT_DONE, "Done", "Terminer"},
+    {T_PROMPT_CANCEL, "Cancel", "Annuler"},
+    {T_PROMPT_SHIFT, "Case", "Casse"},
 };
 static_assert(sizeof kTexts / sizeof kTexts[0] == T_COUNT, "a text for each id, in order");
 inline const char* text(Text id, Lang l) {
@@ -629,13 +657,126 @@ inline bool show(const char* env, bool console, int mode, Verdict v, bool r1, co
     return show(env, console, mode, v, r1, false, false, false, why);
 }
 
+// ---- (grapnel) the save profiles ----
+// Each profile is its own user to the game (host/nn_applet.c active_uid), so its own save folder and its own slots: two players
+// on one console keep their adventures apart. The PLAY button shows the profile the game will start with; left and right change
+// it, saved at once as save_profile= in hookshot_options.ini (vk_menu.cpp keeps it). The host reads that line once, at the
+// game's first account call, after this screen: a change takes effect at the next PLAY, and the in-game menu's Back to the
+// Grapnel screen is the way to another profile mid-session. Profile 1 is the user the port always had: the saves from before
+// the profiles are profile 1's, nothing moved.
+constexpr int kProfiles = 4;
+inline constexpr const char* kProfileKey = "save_profile";
+/// A profile as read (save_profile=, or no line: 0): 1 to kProfiles, anything else profile 1
+inline int profile_valid(int p) { return p >= 1 && p <= kProfiles ? p : 1; }
+/// The profile after p by dir (+1 or -1), round from the last to the first
+inline int next_profile(int p, int dir) {
+    p = profile_valid(p) - 1;
+    return (p + (dir > 0 ? 1 : kProfiles - 1)) % kProfiles + 1;
+}
+
+// ---- (grapnel) the profiles' names ----
+// A name is the player's: hookshot_profiles.txt beside the game (/data/grapnel on the console), one "N=name" line a profile,
+// written by the Name page (vk_launcher.cpp names_save) and editable in a file manager. Up to kNameMax characters, from the
+// keyboard's own set only (kNameChars: letters, digits, space and - . ' _), which the screen's fonts all have: a character off
+// the set read from the file is left out. No name: the profile's number (T_PROFILE). Only the screen reads the names: the saves
+// are found by the profile's number (host/nn_applet.c), so a name changes nothing of them.
+constexpr int kNameMax = 12;
+inline constexpr const char* kNamesFile = "longshot_profiles.txt";   // (vk_paths.h console_name: hookshot_profiles.txt there)
+inline bool name_char(char c) {
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '.' ||
+           c == '\'' || c == '_';
+}
+/// in, kept to the set and to kNameMax, its spaces at the ends cut and runs of them made one, into out (kNameMax + 1 bytes)
+inline void name_clean(const char* in, char* out) {
+    int n = 0;
+    for (const char* p = in; p && *p && n < kNameMax; p++) {
+        if (!name_char(*p)) continue;
+        if (*p == ' ' && (n == 0 || out[n - 1] == ' ')) continue;
+        out[n++] = *p;
+    }
+    while (n > 0 && out[n - 1] == ' ') n--;
+    out[n] = 0;
+}
+struct ProfileNames {
+    char name[kProfiles][kNameMax + 1] = {};
+};
+/// The file's text: its "N=name" lines (N 1 to kProfiles; a line repeated: the last one), anything else left out
+inline ProfileNames names_parse(const char* text) {
+    ProfileNames ns;
+    for (const char* line = text; line && *line;) {
+        const char* end = line + strcspn(line, "\r\n");
+        if (line[0] >= '1' && line[0] < '1' + kProfiles && line[1] == '=') {
+            char raw[64] = {};
+            const size_t len = (size_t)(end - line - 2) < sizeof raw - 1 ? (size_t)(end - line - 2) : sizeof raw - 1;
+            memcpy(raw, line + 2, len);
+            name_clean(raw, ns.name[line[0] - '1']);
+        }
+        line = *end ? end + 1 : end;
+    }
+    return ns;
+}
+/// The file's text for ns, every profile's line (an empty one with no name), into buf; its length
+inline int names_format(const ProfileNames& ns, char* buf, size_t cap) {
+    int n = snprintf(buf, cap, "# Grapnel's profile names (the launch screen's Name page writes this file). One line a profile:\n"
+                               "# its number, =, its name: up to %d letters, digits, spaces and - . ' _\n", kNameMax);
+    for (int p = 0; p < kProfiles && n >= 0 && (size_t)n < cap; p++) n += snprintf(buf + n, cap - (size_t)n, "%d=%s\n", p + 1, ns.name[p]);
+    return n;
+}
+/// What the PLAY button and the Name page call profile p: its name, or "Profile p"
+inline const char* profile_label(const ProfileNames& ns, int p, Lang l, char* buf, size_t cap) {
+    p = profile_valid(p);
+    if (ns.name[p - 1][0]) return ns.name[p - 1];
+    snprintf(buf, cap, text(T_PROFILE, l), p);
+    return buf;
+}
+
+// ---- (grapnel) the Name page's keyboard: four rows of characters, then a row of four keys ----
+constexpr int kKeyCols = 10, kKeyRows = 5;
+inline constexpr const char kKeyChars[4][kKeyCols + 1] = {"ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-.'_", "0123456789"};
+enum KeyAction { K_SHIFT, K_SPACE, K_DELETE, K_DONE, K_N };
+inline constexpr Text kKeyNames[K_N] = {T_KB_SHIFT, T_KB_SPACE, T_KB_DELETE, T_KB_DONE};
+/// The last row's keys, by the columns each spans: Shift 0-1, Space 2-5, Delete 6-7, Done 8-9
+inline constexpr int kKeyFirst[K_N] = {0, 2, 6, 8}, kKeyLast[K_N] = {1, 5, 7, 9};
+inline int key_action_at(int col) {
+    for (int k = 0; k < K_N; k++)
+        if (col >= kKeyFirst[k] && col <= kKeyLast[k]) return k;
+    return K_DONE;
+}
+/// The character the key at row, col types (row 0 to 3), the case as shown; 0 for the last row
+inline char key_char(int row, int col, bool upper) {
+    if (row < 0 || row > 3 || col < 0 || col >= kKeyCols) return 0;
+    const char c = kKeyChars[row][col];
+    return !upper && c >= 'A' && c <= 'Z' ? (char)(c - 'A' + 'a') : c;
+}
+struct Rename {
+    int profile = 1;
+    char name[kNameMax + 1] = {};
+    int row = 0, col = 0;
+    bool upper = true;         // (the letters shown in capitals)
+    bool upper_once = false;   // (capitals only for the first letter: the case goes down after it, as a phone's keyboard does)
+};
+inline int name_len(const Rename& r) { return (int)strlen(r.name); }
+inline void rename_type(Rename& r, char c) {
+    const int n = name_len(r);
+    if (!c || n >= kNameMax || (c == ' ' && (n == 0 || r.name[n - 1] == ' '))) return;   // (no space first, nor two in a row)
+    r.name[n] = c, r.name[n + 1] = 0;
+    if (r.upper_once && c >= 'A' && c <= 'Z') r.upper = r.upper_once = false;
+}
+inline void rename_delete(Rename& r) {
+    const int n = name_len(r);
+    if (n > 0) r.name[n - 1] = 0;
+    if (n <= 1) r.upper = r.upper_once = true;   // (empty again: a capital first)
+}
+
 // ---- the pages and their buttons ----
-enum Page { HOME, SETTINGS, SHADERS, PREPARING };   // (PREPARING: lot 82, the console's own preparation under way)
+// (PREPARING: lot 82, the console's own preparation under way; RENAME: grapnel, a profile's name typed)
+enum Page { HOME, SETTINGS, SHADERS, PREPARING, RENAME };
 // (no CONTINUE since lot 71: it went through the host's title skip, which taps A by itself through the title (host/
 // oot_autoload.c); a button that plays a scripted run of inputs for the player is left out)
 enum HomeItem { H_PLAY, H_SETTINGS, H_SHADERS, H_QUIT, H_N };
 inline constexpr Text kHomeNames[H_N] = {T_PLAY, T_SETTINGS, T_SHADERS, T_QUIT};
-inline constexpr Text kHomeHelp[H_N] = {T_HELP_PLAY, T_HELP_SETTINGS, T_HELP_SHADERS, T_HELP_QUIT};
+// (grapnel: PLAY's help says its profile too; T_HELP_PLAY is the line from before the profiles)
+inline constexpr Text kHomeHelp[H_N] = {T_HELP_PLAY_PROFILES, T_HELP_SETTINGS, T_HELP_SHADERS, T_HELP_QUIT};
 enum Outcome { NONE, PLAY, CONTINUE, QUIT };
 constexpr int kCountdownSeconds = 5;
 constexpr int64_t kSecond = 1000000000LL;
@@ -643,7 +784,8 @@ constexpr int64_t kSecond = 1000000000LL;
 struct Input {
     bool up = false, down = false, left = false, right = false, confirm = false, back = false, start = false, l1 = false,
          r1 = false, triangle = false;
-    bool any() const { return up || down || left || right || confirm || back || start || l1 || r1 || triangle; }
+    bool square = false;   // (grapnel: the left face button, the Name page's)
+    bool any() const { return up || down || left || right || confirm || back || start || l1 || r1 || triangle || square; }
 };
 struct State {
     Page page = HOME;
@@ -659,9 +801,12 @@ struct State {
     bool prep_button = false;
     int shaders_sel = 0;
     bool no_game = false;   // (lot 88: the game file cannot be read: nothing starts the game, QUIT chosen)
+    Rename rename;          // (grapnel: the Name page's profile, its name so far and its keyboard)
 };
 /// What a press asks of the caller, which owns the values: a setting changed by dir, set back to its default, the driver asked
-enum ActionKind { A_NONE, A_STEP, A_DEFAULT, A_DRIVER_CHECK, A_PREPARE, A_PREPARE_STOP };   // (the last two: lot 82)
+// (A_PREPARE and A_PREPARE_STOP: lot 82; A_PROFILE: grapnel, the save profile changed by dir on PLAY; A_RENAME: its name
+// typed, s.rename.name for s.rename.profile, to save)
+enum ActionKind { A_NONE, A_STEP, A_DEFAULT, A_DRIVER_CHECK, A_PREPARE, A_PREPARE_STOP, A_PROFILE, A_RENAME };
 struct Action {
     ActionKind kind = A_NONE;
     int setting = -1, dir = 0;
@@ -694,6 +839,40 @@ inline Action step(State& s, const Input& in, int64_t now, bool selected_held = 
         if (in.back || in.start) a.kind = A_PREPARE_STOP;
         return a;
     }
+    // (grapnel) the Name page: the keyboard takes every button, Options and back too (Done and Cancel)
+    if (s.page == RENAME) {
+        Rename& r = s.rename;
+        if (in.up) r.row = (r.row + kKeyRows - 1) % kKeyRows;
+        if (in.down) r.row = (r.row + 1) % kKeyRows;
+        if (r.row == kKeyRows - 1 && (in.left || in.right)) {   // (the last row: from key to key)
+            const int k = (key_action_at(r.col) + (in.right ? 1 : K_N - 1)) % K_N;
+            r.col = kKeyFirst[k];
+        } else if (in.left || in.right) {
+            r.col = (r.col + (in.right ? 1 : kKeyCols - 1)) % kKeyCols;
+        }
+        bool done = in.start;
+        if (in.square) rename_delete(r);
+        if (in.triangle) rename_type(r, ' ');
+        if (in.l1 || in.r1) r.upper = !r.upper, r.upper_once = false;
+        if (in.confirm) {
+            if (r.row < kKeyRows - 1) rename_type(r, key_char(r.row, r.col, r.upper));
+            else switch (key_action_at(r.col)) {
+                case K_SHIFT: r.upper = !r.upper, r.upper_once = false; break;
+                case K_SPACE: rename_type(r, ' '); break;
+                case K_DELETE: rename_delete(r); break;
+                default: done = true; break;
+                }
+        }
+        if (done) {
+            char clean[kNameMax + 1];
+            name_clean(r.name, clean);
+            memcpy(r.name, clean, sizeof clean);
+            a.kind = A_RENAME, s.page = HOME;
+        } else if (in.back) {
+            s.page = HOME;   // (Cancel: the name as it was)
+        }
+        return a;
+    }
     if (in.start && !s.no_game) return s.outcome = PLAY, a;   // (Options: play now, from any page; lot 88: not without the game file)
     switch (s.page) {
     case HOME:
@@ -703,6 +882,10 @@ inline Action step(State& s, const Input& in, int64_t now, bool selected_held = 
         }
         if (in.triangle) s.page = SETTINGS, s.quit_armed = false;
         if (in.back) s.quit_armed = false;
+        // (grapnel) left and right on PLAY: the save profile (the caller owns it, menu_save_profile); not without the game file
+        if ((in.left || in.right) && s.home == H_PLAY && !s.no_game) a.kind = A_PROFILE, a.dir = in.left ? -1 : 1;
+        // (grapnel) square on PLAY: the Name page, for the profile shown (the caller fills s.rename with rename_begin first)
+        if (in.square && s.home == H_PLAY && !s.no_game) s.page = RENAME, s.quit_armed = false;
         if (in.confirm) {
             switch (s.home) {
             case H_PLAY:
@@ -742,9 +925,18 @@ inline Action step(State& s, const Input& in, int64_t now, bool selected_held = 
         else if (in.confirm) a.kind = s.prep_button && s.shaders_sel == 0 ? A_PREPARE : A_DRIVER_CHECK;
         break;
     case PREPARING:
+    case RENAME:   // (grapnel: taken above)
         break;
     }
     return a;
+}
+/// (grapnel) The Name page opened for profile p, whose name is now current (kNameMax at most): the cursor on the first key
+inline void rename_begin(State& s, int p, const char* current) {
+    Rename& r = s.rename;
+    r = Rename{};
+    r.profile = profile_valid(p);
+    name_clean(current, r.name);
+    r.upper = r.upper_once = r.name[0] == 0;
 }
 /// (lot 82) The preparation begun: its page shown (the screen's caller started it)
 inline void preparing(State& s) { s.page = PREPARING, s.quit_armed = false; }

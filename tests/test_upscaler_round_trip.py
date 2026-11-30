@@ -95,6 +95,7 @@ int aspect_for_choice(int) { return opts.ultrawide; }
 int ultrawide_read = 0, aspect_started = 0;
 std::string output_res_read;   // (lot 69: menu_init keeps output_res= as read)
 int launcher_mode = -1;   // (lot 69: and the launch screen's launcher=)
+int save_profile = -1;   // (grapnel: and the save profile's save_profile=)
 bool aspect_follows_host(int) { return false; }
 Out size_of(Out o) { return o; }
 namespace dm { int ratio_name(Out) { return 0; } }

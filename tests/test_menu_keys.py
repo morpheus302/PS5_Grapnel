@@ -228,6 +228,7 @@ static void mic_tell_host() {}
 static int rumble_step(int v) { return v; }
 [[maybe_unused]] static std::string output_res_read;   // (lot 69: menu_init keeps output_res= as read)
 [[maybe_unused]] static int launcher_mode = -1;   // (lot 69: and the launch screen's launcher=)
+[[maybe_unused]] static int save_profile = -1;   // (grapnel: and the save profile's save_profile=)
 struct Row { int tab; const char* name; int* value; int lo, hi; };
 // INI_KEY
 // BIND_NAMES

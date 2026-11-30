@@ -23,6 +23,7 @@
 // next start goes on by itself (hookshot_prepare_continue.txt beside the game). Unset: the screen as in lot 80.
 #include <algorithm>
 #include <atomic>
+#include <cerrno>   // (grapnel: names_save's errors)
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -263,7 +264,7 @@ void draw_panel(ImDrawList* d, const Layout& l) {
 
 /// The prompts along the panel's foot: label then button, as the game's own; their row's top
 struct Prompt {
-    int kind;   // (0 confirm, 1 back, 2 Options, 3 triangle, 4 the shoulders)
+    int kind;   // (0 confirm, 1 back, 2 Options, 3 triangle, 4 the shoulders, 5 square: grapnel's Name)
     const char* what;
 };
 float draw_prompts(ui::Ctx& c, const Layout& l, const Prompt* list, int n) {
@@ -276,7 +277,8 @@ float draw_prompts(ui::Ctx& c, const Layout& l, const Prompt* list, int n) {
     const auto glyph_of = [&](const Prompt& p, ui::Ctx& gc) {
         gc.confirm_dot = c.confirm_dot, gc.back_dot = c.back_dot;
         if (p.kind == 3) gc.confirm_dot = 0;   // (the top face button: drawn as a confirm whose dot is the top one)
-        const ui::Prompt pr = p.kind == 0 || p.kind == 3 ? ui::Prompt{ui::kConfirm, ""} : p.kind == 1 ? ui::Prompt{ui::kBack, ""}
+        if (p.kind == 5) gc.confirm_dot = 2;   // (grapnel: the left one, square)
+        const ui::Prompt pr = p.kind == 0 || p.kind == 3 || p.kind == 5 ? ui::Prompt{ui::kConfirm, ""} : p.kind == 1 ? ui::Prompt{ui::kBack, ""}
                               : p.kind == 2 ? ui::Prompt{ui::kKey, "", "Options"} : ui::Prompt{ui::kTabs, ""};
         return pr;
     };
@@ -321,6 +323,43 @@ float draw_title(ui::Ctx& c, const Layout& l, const char* page) {
     return y + 9 * k;
 }
 
+// ---- (grapnel) the profiles' names: hookshot_profiles.txt beside the game (launcher_logic.h ProfileNames) ----
+L::ProfileNames names;
+std::string names_path() { return game_folder_path() + console_name(L::kNamesFile); }
+void names_load() {
+    names = L::ProfileNames{};
+    FILE* f = fopen(names_path().c_str(), "rb");
+    if (!f) return;
+    char text[2048] = {};
+    const size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = 0;
+    names = L::names_parse(text);
+    int named = 0;
+    for (const auto& one : names.name) named += one[0] != 0;
+    logf("launcher: %d of the %d profiles named (%s)", named, L::kProfiles, names_path().c_str());
+}
+/// The names written whole: into a file beside, then over the old one (a cut write leaves the old names, not half of them)
+bool names_save() {
+    char text[2048];
+    const int n = L::names_format(names, text, sizeof text);
+    if (n <= 0 || (size_t)n >= sizeof text) return false;
+    const std::string path = names_path(), part = path + ".new";
+    FILE* f = fopen(part.c_str(), "wb");
+    if (!f) return logf("launcher: %s not written (%s)", part.c_str(), strerror(errno)), false;
+    bool ok = fwrite(text, 1, (size_t)n, f) == (size_t)n;
+    ok = fclose(f) == 0 && ok;
+    if (ok && rename(part.c_str(), path.c_str()) != 0) {   // (Windows does not rename over a file: the old one first)
+        remove(path.c_str());
+        ok = rename(part.c_str(), path.c_str()) == 0;
+    }
+    if (!ok) remove(part.c_str());
+    logf("launcher: the profiles' names %s (%s)", ok ? "saved" : "NOT saved", path.c_str());
+    return ok;
+}
+/// What PLAY and the Name page call profile p
+const char* profile_name(int p, char* buf, size_t cap) { return L::profile_label(names, p, lang, buf, cap); }
+
 /// A button of the home page: gold when chosen, as the game's pause menu draws its own
 void home_button(ui::Ctx& c, ImVec2 a, ImVec2 b, const char* label, bool sel, float k) {
     if (sel) {
@@ -343,6 +382,22 @@ void draw_home(ui::Ctx& c, const Layout& l) {
         const bool sel = st.home == i;
         const ImVec2 a(x0, y), b(x1, y + bh);
         home_button(c, a, b, T(L::kHomeNames[i]), sel, k);
+        if (i == L::H_PLAY && !st.no_game) {   // (grapnel: the save profile the game starts with, its name or its number, at the
+            // button's right between two arrows drawn as triangles, as left and right change it: no glyph the fonts may lack)
+            char buf[40];
+            const char* prof = profile_name(L::profile_valid(menu_save_profile()), buf, sizeof buf);
+            const float my = (a.y + b.y) * 0.5f, t = 3.2f * k, right = b.x - 10 * k;
+            // (a long name made smaller rather than over PLAY's own word: the room between it and the arrows)
+            const float word = a.x + 12 * k + measure(sel ? c.f.strong : c.f.body, 14 * k, T(L::T_PLAY)).x + 10 * k;
+            const float room = std::max(1.0f, right - t * 4 - 12 * k - word);
+            float px = 10.5f * k, tw = measure(c.f.body, px, prof).x;
+            if (tw > room) px = std::max(7.0f * k, px * room / tw), tw = measure(c.f.body, px, prof).x;
+            const ImU32 col = sel ? ui::kGoldInk : ui::kSoft;
+            const float tx = right - t * 2 - 6 * k - tw, left = tx - 6 * k - t * 2;
+            c.d->AddTriangleFilled(ImVec2(left, my), ImVec2(left + t * 2, my - t * 1.6f), ImVec2(left + t * 2, my + t * 1.6f), col);
+            c.d->AddText(c.f.body, px, ImVec2(tx, ui::mid_top(c.f.body, px, my)), col, prof);
+            c.d->AddTriangleFilled(ImVec2(right, my), ImVec2(right - t * 2, my - t * 1.6f), ImVec2(right - t * 2, my + t * 1.6f), col);
+        }
         if (i == L::H_SHADERS) {   // (the check's state, at the button's right; lot 82: the preparation's when it is to do)
             const char* shortw = T(L::shaders_word(check.verdict, prep_offer));
             const float px = 10.5f * k, tw = measure(c.f.body, px, shortw).x;
@@ -355,8 +410,12 @@ void draw_home(ui::Ctx& c, const Layout& l) {
     }
     y += 4 * k;
     const float wrap = x1 - x0;
-    const Prompt q[3] = {{0, T(L::T_PROMPT_CONFIRM)}, {2, T(L::T_PROMPT_PLAY_NOW)}, {3, T(L::T_PROMPT_SETTINGS)}};
-    float foot = draw_prompts(c, l, q, 3) - 3 * k;
+    // (grapnel: on PLAY, square names the profile shown)
+    const bool naming = st.home == L::H_PLAY && !st.no_game;
+    const Prompt q[4] = {{0, T(L::T_PROMPT_CONFIRM)}, {5, T(L::T_PROMPT_RENAME)}, {2, T(L::T_PROMPT_PLAY_NOW)},
+                         {3, T(L::T_PROMPT_SETTINGS)}};
+    const Prompt q3[3] = {q[0], q[2], q[3]};
+    float foot = (naming ? draw_prompts(c, l, q, 4) : draw_prompts(c, l, q3, 3)) - 3 * k;
     {   // (lot 79: the in-game menu's shortcut, just above the prompts; the lines below keep above it)
         const char* hint = T(L::T_MENU_SHORTCUT);
         const float hint_h = para(c.d, c.f.body, 9.8f * k, ImVec2(0, 0), 0, hint, wrap, false);
@@ -722,6 +781,7 @@ L::Input read_input(int64_t now) {
     rd.last = raw;
     const auto bit = [&](int b) { return (press >> b & 1) != 0; };
     in.confirm = bit(rd.confirm), in.back = bit(rd.back), in.start = bit(HOS_PAD_START), in.triangle = bit(HOS_PAD_NORTH);
+    in.square = bit(HOS_PAD_WEST);   // (grapnel: the Name page; with the Nintendo layout too, as the shoulders and triangle)
     in.l1 = bit(HOS_PAD_LSHOULDER) || bit(HOS_PAD_LTRIGGER), in.r1 = bit(HOS_PAD_RSHOULDER) || bit(HOS_PAD_RTRIGGER);
     bool* way[4] = {&in.up, &in.down, &in.left, &in.right};
     const int pads[4] = {HOS_PAD_UP, HOS_PAD_DOWN, HOS_PAD_LEFT, HOS_PAD_RIGHT};
@@ -734,6 +794,7 @@ L::Input read_input(int64_t now) {
     in.up |= key_press(VK_UP), in.down |= key_press(VK_DOWN), in.left |= key_press(VK_LEFT), in.right |= key_press(VK_RIGHT);
     in.confirm |= key_press(VK_RETURN), in.back |= key_press(VK_ESCAPE) || key_press(VK_BACK);
     in.l1 |= key_press('Q'), in.r1 |= key_press('E'), in.triangle |= key_press('T'), in.start |= key_press(VK_SPACE);
+    in.square |= key_press('R');
     if (rd.script) {   // ("<seconds>:<KEY>,...", from the screen's first frame)
         double at = 0;
         char key[8] = {};
@@ -742,6 +803,7 @@ L::Input read_input(int64_t now) {
             const std::string k = key;
             in.up |= k == "UP", in.down |= k == "DOWN", in.left |= k == "LEFT", in.right |= k == "RIGHT", in.confirm |= k == "OK";
             in.back |= k == "BACK", in.start |= k == "START", in.l1 |= k == "L1", in.r1 |= k == "R1", in.triangle |= k == "TRI";
+            in.square |= k == "SQ";
             rd.script = rd.script[n] == ',' ? rd.script + n + 1 : nullptr;
         }
     }
@@ -768,6 +830,13 @@ void apply(const L::Action& a) {
     if (!strcmp(s.key, "layout_preset")) read_layout();   // (the buttons that confirm and go back follow the layout)
     if (!strcmp(s.key, "menu_language") || !strcmp(s.key, "game_language"))
         lang = L::lang_for(opts.menu_lang, i18n::game_lang_code(opts.game_lang));
+}
+
+/// (grapnel) The save profile changed by a press on PLAY: saved at once (save_profile=), read by the host when the game starts
+void profile_step(int dir) {
+    const int was = L::profile_valid(menu_save_profile()), to = L::next_profile(was, dir);
+    menu_save_profile_set(to);
+    logf("launcher: save profile %d -> %d (saved)", was, to);
 }
 
 void driver_check_start() {
@@ -874,6 +943,67 @@ void prep_tick(int64_t now) {
 
 }  // namespace
 
+/// (grapnel) The Name page: the profile, its name so far with the cursor, the keyboard, the help and the prompts
+void draw_rename(ui::Ctx& c, const Layout& l) {
+    const float k = l.k;
+    float y = draw_title(c, l, T(L::T_RENAME));
+    const float x0 = l.x0 + 12 * k, x1 = l.x1 - 12 * k;
+    const L::Rename& r = st.rename;
+    {   // (the profile's number, its saves' own)
+        char of[40];
+        snprintf(of, sizeof of, T(L::T_RENAME_OF), r.profile);
+        put(c.d, c.f.body, 10.5f * k, ImVec2(x0, y), ui::kSoft, of);
+        y += 15 * k;
+    }
+    {   // (the name so far, the cursor blinking after it, the count at the right)
+        const float bh = 24 * k;
+        c.d->AddRectFilled(ImVec2(x0, y), ImVec2(x1, y + bh), ui::rgba(30, 22, 14, 220));
+        c.d->AddRect(ImVec2(x0, y), ImVec2(x1, y + bh), ui::rgba(214, 170, 96, 160), 0, std::max(1.0f, 0.8f * k));
+        const float px = 14 * k, my = y + bh * 0.5f;
+        const float w = put(c.d, c.f.strong, px, ImVec2(x0 + 8 * k, ui::mid_top(c.f.strong, px, my)), ui::kInkBright, r.name);
+        if ((now_ns() / 500000000LL) % 2 == 0 && L::name_len(r) < L::kNameMax)
+            c.d->AddRectFilled(ImVec2(x0 + 8.5f * k + w, my + 5 * k), ImVec2(x0 + 14.5f * k + w, my + 6.5f * k), ui::kGold);
+        char count[16];
+        snprintf(count, sizeof count, "%d/%d", L::name_len(r), L::kNameMax);
+        const float cpx = 9 * k;
+        put(c.d, c.f.body, cpx, ImVec2(x1 - 6 * k - measure(c.f.body, cpx, count).x, ui::mid_top(c.f.body, cpx, my)), ui::kDim, count);
+        y += bh + 8 * k;
+    }
+    {   // (the keyboard: the key under the cursor gold, as the home page's buttons; Shift lit while the letters are capitals)
+        const float gap = 2 * k, kw = (x1 - x0 - gap * (L::kKeyCols - 1)) / L::kKeyCols, kh = 19 * k;
+        const auto key = [&](float ax, float bx, float ay, const char* label, bool sel, bool lit) {
+            const ImVec2 a(ax, ay), b(bx, ay + kh);
+            if (sel) ui::gold(c, a, b);
+            else c.d->AddRectFilled(a, b, ui::rgba(60, 47, 32, 150));
+            c.d->AddRect(a, b, lit && !sel ? ui::kAccent : ui::rgba(150, 118, 70, 110), 0, std::max(1.0f, (lit ? 1.2f : 0.7f) * k));
+            ImFont* f = sel ? c.f.strong : c.f.body;
+            const float px = std::min(11.5f * k, kh * 0.62f);
+            float lpx = px;
+            const float lw = measure(f, px, label).x;
+            if (lw > bx - ax - 4 * k) lpx = px * (bx - ax - 4 * k) / lw;   // (a long word in a narrow key: smaller)
+            ui::text_mid_centre(c, f, lpx, (ax + bx) * 0.5f, ay + kh * 0.5f, sel ? ui::kGoldInk : ui::kInk, label);
+            if (sel) ui::glow(c, a, b);
+        };
+        for (int row = 0; row < L::kKeyRows - 1; row++, y += kh + gap)
+            for (int col = 0; col < L::kKeyCols; col++) {
+                const char ch[2] = {L::key_char(row, col, r.upper), 0};
+                const float ax = x0 + col * (kw + gap);
+                key(ax, ax + kw, y, ch, r.row == row && r.col == col, false);
+            }
+        y += 2 * k;
+        const int at = L::key_action_at(r.col);
+        for (int act = 0; act < L::K_N; act++) {
+            const float ax = x0 + L::kKeyFirst[act] * (kw + gap), bx = x0 + L::kKeyLast[act] * (kw + gap) + kw;
+            key(ax, bx, y, T(L::kKeyNames[act]), r.row == L::kKeyRows - 1 && at == act, act == L::K_SHIFT && r.upper);
+        }
+        y += kh + 8 * k;
+    }
+    const Prompt q[4] = {{0, T(L::T_PROMPT_TYPE)}, {5, T(L::T_KB_DELETE)}, {2, T(L::T_PROMPT_DONE)}, {1, T(L::T_PROMPT_CANCEL)}};
+    const float foot = draw_prompts(c, l, q, 4) - 3 * k;
+    const float px = 9.4f * k, h = para(c.d, c.f.body, px, ImVec2(0, 0), 0, T(L::T_RENAME_HELP), x1 - x0, false);
+    if (y + h <= foot) para(c.d, c.f.body, px, ImVec2(x0, y), ui::kSoft, T(L::T_RENAME_HELP), x1 - x0);
+}
+
 bool launcher_showing() { return showing.load(std::memory_order_acquire); }
 
 void launcher_draw(uint32_t w, uint32_t h) {
@@ -891,6 +1021,7 @@ void launcher_draw(uint32_t w, uint32_t h) {
     case L::SETTINGS: draw_settings(c, l); break;
     case L::SHADERS: draw_shaders(c, l); break;
     case L::PREPARING: draw_preparing(c, l); break;
+    case L::RENAME: draw_rename(c, l); break;   // (grapnel)
     }
     if (fade > 0) c.d->AddRectFilled(ImVec2(0, 0), ImVec2((float)w, (float)h), ui::rgba(0, 0, 0, (int)(std::min(fade, 1.0f) * 255 + 0.5f)));
 }
@@ -908,6 +1039,7 @@ void launcher_run() {
     }
     const auto t0 = clock_type::now();
     menu_init();   // (the options file read: the mode, the rows the screen shows)
+    names_load();   // (grapnel: the profiles' names, for PLAY)
 #ifdef __PROSPERO__
     no_game = hos_ps5_game_missing(no_game_line, sizeof no_game_line) != 0;
     if (no_game) logf("launcher: the game file cannot be read (%s): the screen says so and does not start the game", no_game_line);
@@ -1027,15 +1159,34 @@ void launcher_run() {
         else if (a.kind == L::A_DRIVER_CHECK) driver_check_start();
         else if (a.kind == L::A_PREPARE) prep_begin();
         else if (a.kind == L::A_PREPARE_STOP) console_prepare_stop();
+        else if (a.kind == L::A_PROFILE) profile_step(a.dir);
+        else if (a.kind == L::A_RENAME) {   // (grapnel: the name typed, for its profile, saved at once)
+            const int p = L::profile_valid(st.rename.profile);
+            if (strcmp(names.name[p - 1], st.rename.name)) {
+                memcpy(names.name[p - 1], st.rename.name, sizeof names.name[p - 1]);
+                logf("launcher: profile %d named \"%s\"", p, st.rename.name);
+                names_save();
+            }
+        }
+        // (grapnel: the Name page just opened: its profile, the one PLAY shows, and its name now)
+        if (st.page == L::RENAME && was != L::RENAME) {
+            const int p = L::profile_valid(menu_save_profile());
+            L::rename_begin(st, p, names.name[p - 1]);
+        }
         prep_tick(now);
         if (st.page != was) {
-            static const char* const names[] = {"home", "settings", "shaders", "preparing"};
-            logf("launcher: page %s", names[st.page]);
+            static const char* const pages[] = {"home", "settings", "shaders", "preparing", "name"};
+            logf("launcher: page %s", pages[st.page]);
         }
         present_once();
         Sleep(4);
     }
     static const char* const outcomes[] = {"", "PLAY", "CONTINUE", "QUIT"};
+    if (st.outcome == L::PLAY) {   // (grapnel: the profile the game opens)
+        char buf[40];
+        const int p = L::profile_valid(menu_save_profile());
+        logf("launcher: save profile %d (%s)", p, profile_name(p, buf, sizeof buf));
+    }
     logf("launcher: %s after %.1f s%s%s", outcomes[st.outcome], std::chrono::duration<double>(clock_type::now() - t0).count(),
          st.counting ? " (the countdown ran out)" : "", rd.seen ? "" : " (no input from the controllers seen)");
     if (driver_thread) driver_thread->join(), delete driver_thread, driver_thread = nullptr;   // (a check asked: its end, before the game)

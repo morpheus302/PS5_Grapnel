@@ -102,6 +102,7 @@ Out player_custom_output{0, 0};
 Out output_at(int) { return {1280, 800}; }
 int aspect_started = 0, ultrawide_read = 1;
 int launcher_mode = -1;   // (lot 69: the launch screen's line, none here)
+int save_profile = -1;   // (grapnel: the save profile's line, none here)
 bool aspect_follows_host(int) { return true; }
 std::string mic_want;
 unsigned long long auto_for = 0, auto_tuned = 0;
