@@ -6,6 +6,13 @@
 <p align="center">Longshot's recompilation of a classic console game, running natively on a jailbroken PS5.<br>
 Built on your own PC, from your own copy of the game.</p>
 
+> [!IMPORTANT]
+> **Archived on 13/12/2026: Grapnel is no longer maintained.** I now stream the PC version, which works far better.
+> The code stays available under its licence; forks are welcome.
+>
+> **Archivé le 13/12/2026 : Grapnel n'est plus maintenu.** Je joue désormais à la version PC en streaming, qui marche
+> bien mieux. Le code reste disponible sous sa licence ; les forks sont les bienvenus.
+
 <p align="center"><a href="#english"><b>English</b></a> | <a href="#français"><b>Français</b></a></p>
 
 ---
